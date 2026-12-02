@@ -5,7 +5,8 @@ import time
 import streamlit as st
 
 import config
-from llm import split_emotion, stream_reply
+import lines
+from llm import build_line_guide, find_fixed_reply, split_emotion, stream_reply
 
 # 1. 페이지 기본 설정
 st.set_page_config(page_title=config.PAGE_TITLE, page_icon=config.PAGE_ICON, layout="centered")
@@ -116,8 +117,32 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+def type_out(pieces):
+    """말풍선에 한 글자씩 찍고, 다 찍은 문장을 돌려준다."""
+    text = ""
+    for piece in pieces:
+        for ch in piece:
+            text += ch
+            bubble_slot.markdown(bubble_html(text), unsafe_allow_html=True)
+            if config.TYPING_DELAY:
+                time.sleep(config.TYPING_DELAY)
+    return text.strip()
+
+
 # 7. 입력이 들어오면: 표정 먼저 바꾸고, 말풍선에 한 글자씩
 if prompt:
+    # 7-1. 정해진 대답에 걸리면 AI 없이 바로 대답 (lines.py 의 FIXED_REPLIES)
+    counts = st.session_state.setdefault("fixed_counts", {})
+    fixed = find_fixed_reply(prompt, lines.FIXED_REPLIES, counts)
+    if fixed:
+        emotion, line = fixed
+        st.session_state.messages.append({"role": "user", "content": prompt})
+        photo_slot.markdown(photo_html(emotion), unsafe_allow_html=True)
+        reply = type_out([line])
+        st.session_state.messages.append({"role": "assistant", "content": reply, "emotion": emotion})
+        st.stop()
+
+    # 7-2. 나머지는 AI가 상황별 대사 목록을 참고해서 대답
     api_key = get_api_key()
     if not api_key:
         bubble_slot.markdown(bubble_html("API 키가 설정 안 됐어."), unsafe_allow_html=True)
@@ -126,22 +151,19 @@ if prompt:
     st.session_state.messages.append({"role": "user", "content": prompt})
     bubble_slot.markdown(bubble_html("…"), unsafe_allow_html=True)
 
-    system_prompt = config.SYSTEM_PROMPT + "\n\n" + config.FACE_RULE.format(names=", ".join(config.EMOTIONS))
+    system_prompt = "\n\n".join([
+        config.SYSTEM_PROMPT,
+        build_line_guide(lines.SITUATIONS),
+        config.FACE_RULE.format(names=", ".join(config.EMOTIONS)),
+    ])
 
     try:
         chunks = stream_reply(api_key, config.MODEL, system_prompt, st.session_state.messages)
         emotion, rest = split_emotion(chunks, config.EMOTIONS, config.DEFAULT_EMOTION)
         photo_slot.markdown(photo_html(emotion), unsafe_allow_html=True)
 
-        reply = ""
-        for piece in rest:
-            for ch in piece:
-                reply += ch
-                bubble_slot.markdown(bubble_html(reply), unsafe_allow_html=True)
-                if config.TYPING_DELAY:
-                    time.sleep(config.TYPING_DELAY)
-
-        st.session_state.messages.append({"role": "assistant", "content": reply.strip(), "emotion": emotion})
+        reply = type_out(rest)
+        st.session_state.messages.append({"role": "assistant", "content": reply, "emotion": emotion})
     except Exception as e:
         st.session_state.messages.pop()  # 실패한 질문은 기록에서 뺀다
         bubble_slot.markdown(bubble_html("…뭔가 꼬였다. 다시 말해 봐."), unsafe_allow_html=True)

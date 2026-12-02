@@ -56,3 +56,30 @@ def split_emotion(chunks, emotions, default):
         yield from chunks
 
     return emotion, rest()
+
+
+def find_fixed_reply(text, rules, counts):
+    """정해진 대답 규칙에 걸리면 (표정, 대사)를, 아니면 None을 돌려준다.
+    counts 에 규칙별로 몇 번 걸렸는지 세서 다음 대사로 넘어간다."""
+    for i, rule in enumerate(rules):
+        if any(word in text for word in rule["키워드"]):
+            n = counts.get(i, 0)
+            counts[i] = n + 1
+            replies = rule["대사"]
+            return rule["표정"], replies[min(n, len(replies) - 1)]
+    return None
+
+
+def build_line_guide(situations):
+    """상황별 대사 목록을 AI에게 줄 설명문으로 바꾼다."""
+    rows = []
+    for s in situations:
+        quotes = " / ".join(f'"{line}"' for line in s["대사"])
+        row = f"- {s['상황']}: {quotes}"
+        if s.get("포인트"):
+            row += f" (포인트: {s['포인트']})"
+        rows.append(row)
+    return (
+        "아래는 상황별 대사 목록이야. 대화가 그 상황이면 대사를 그대로 쓰거나 살짝 바꿔 써. "
+        "매 답변을 대사로만 채우지 말고, 평소엔 이 대사들 말투로 자연스럽게 말해.\n" + "\n".join(rows)
+    )
