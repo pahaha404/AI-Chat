@@ -1,6 +1,7 @@
 import base64
 import html
 import io
+import re
 import time
 
 import streamlit as st
@@ -27,7 +28,40 @@ header[data-testid="stHeader"], #MainMenu, footer { display: none; }
     margin-bottom: 14px; color: #555; font-size: 13px;
 }
 .lives { font-size: 20px; letter-spacing: 3px; }
+.lives span { display: inline-block; }
 .lives .lost { opacity: 0.2; }
+
+/* 목숨 잃을 때: 하트가 깨지고, 화면이 빨갛게 번쩍, 크게 -1, 사진·말풍선이 흔들림 */
+.lives .breaking { animation: heart-break 1.3s ease-in forwards; }
+@keyframes heart-break {
+    0%   { transform: scale(1); opacity: 1; }
+    15%  { transform: scale(2) rotate(-14deg); }
+    30%  { transform: scale(2) rotate(14deg); }
+    45%  { transform: scale(1.8) rotate(-10deg); opacity: 1; }
+    100% { transform: translateY(22px) scale(1) rotate(25deg); opacity: 0.2; }
+}
+.hit-flash {
+    position: fixed; inset: 0; background: #ff1f3d; pointer-events: none; z-index: 9999;
+    opacity: 0; animation: hit-flash 0.8s ease-out;
+}
+@keyframes hit-flash { 0% { opacity: 0; } 12% { opacity: 0.55; } 100% { opacity: 0; } }
+.hit-text {
+    position: fixed; left: 50%; top: 42%; z-index: 10000; pointer-events: none; white-space: nowrap;
+    font-size: 76px; font-weight: 900; color: #fff; text-shadow: 0 5px 0 #111, 0 0 28px #ff1f3d;
+    opacity: 0; animation: hit-text 1.5s ease-out;
+}
+@keyframes hit-text {
+    0%   { opacity: 0; transform: translate(-50%, -50%) scale(0.4); }
+    18%  { opacity: 1; transform: translate(-50%, -50%) scale(1.3); }
+    65%  { opacity: 1; transform: translate(-50%, -60%) scale(1); }
+    100% { opacity: 0; transform: translate(-50%, -110%) scale(1); }
+}
+@keyframes shake {
+    0%, 100% { transform: translateX(0); }
+    12% { transform: translateX(-16px); } 26% { transform: translateX(14px); }
+    40% { transform: translateX(-10px); } 54% { transform: translateX(8px); }
+    68% { transform: translateX(-4px); }  82% { transform: translateX(2px); }
+}
 .aff { display: flex; align-items: center; gap: 10px; }
 .aff-bar { width: 170px; height: 10px; background: #d4d4d4; border-radius: 6px; overflow: hidden; }
 .aff-fill { height: 100%; background: #e0457b; transition: width 0.4s; }
@@ -137,15 +171,35 @@ def bubble_html(text):
     return f"<div class='bubble'>{BUBBLE_SVG}<div class='bubble-text'>{body}</div></div>"
 
 
-def hud_html():
-    """목숨(하트)과 호감도 게이지. 랩을 해 주는 기준선은 일부러 안 그린다."""
+def hud_html(breaking=False):
+    """목숨(하트)과 호감도 게이지. 랩을 해 주는 기준선은 일부러 안 그린다.
+    breaking=True 면 방금 잃은 하트가 💔로 깨지는 애니메이션을 한다."""
     s = st.session_state
-    hearts = "❤️" * s.lives + "<span class='lost'>" + "❤️" * (config.LIVES - s.lives) + "</span>"
+    lost = config.LIVES - s.lives
+    hearts = "<span>❤️</span>" * s.lives
+    if breaking and lost:
+        hearts += "<span class='breaking'>💔</span>" + "<span class='lost'>❤️</span>" * (lost - 1)
+    else:
+        hearts += "<span class='lost'>❤️</span>" * lost
     percent = round(100 * s.affection / config.AFFECTION_MAX)
     return (
         f"<div class='hud'><div class='lives'>{hearts}</div>"
         f"<div class='aff'>호감도<div class='aff-bar'><div class='aff-fill' style='width:{percent}%'></div></div></div></div>"
     )
+
+
+HIT_FX = (
+    "<style>[data-testid='stHorizontalBlock'], .hud { animation: shake 0.55s ease-out; }</style>"
+    "<div class='hit-flash'></div><div class='hit-text'>💔 -1</div>"
+)
+
+
+def is_broken(answer):
+    """AI가 영어로 거절했거나('I'm sorry…') 'AI라서 못 해' 같은 말을 했는지."""
+    if not re.search(r"[가-힣]", answer):
+        return True
+    low = answer.lower()
+    return any(word.lower() in low for word in config.BROKEN_WORDS)
 
 
 def get_api_key():
@@ -199,7 +253,8 @@ if st.session_state.get("screen", "title") == "title":
 
 last = next(m for m in reversed(st.session_state.messages) if m["role"] == "assistant")
 
-# 4. 맨 위: 목숨 + 호감도
+# 4. 맨 위: 목숨 + 호감도 (fx_slot 은 목숨 잃을 때 번쩍이는 효과 자리)
+fx_slot = st.empty()
 hud_slot = st.empty()
 hud_slot.markdown(hud_html(), unsafe_allow_html=True)
 
@@ -257,11 +312,13 @@ def score(emotion, reply):
     s = st.session_state
     change = config.AFFECTION_CHANGE.get(emotion, 0)
     s.affection = max(0, min(config.AFFECTION_MAX, s.affection + change))
-    if config.LIFE_LOSS_WORD in reply.replace(" ", ""):
+    hit = config.LIFE_LOSS_WORD in reply.replace(" ", "")
+    if hit:
         s.lives -= 1
         if s.lives <= 0:
             s.game = "over"
-    hud_slot.markdown(hud_html(), unsafe_allow_html=True)
+        fx_slot.markdown(HIT_FX, unsafe_allow_html=True)
+    hud_slot.markdown(hud_html(breaking=hit), unsafe_allow_html=True)
 
 
 def build_system_prompt(faces):
@@ -278,7 +335,7 @@ def build_system_prompt(faces):
 def end_if_finished():
     """게임이 끝났으면 잠깐 보여 준 뒤 결과 화면으로."""
     if st.session_state.game != "play":
-        time.sleep(1.2)
+        time.sleep(1.8)  # 목숨 잃는 애니메이션이 끝날 때까지 기다린다
         st.rerun()
 
 
@@ -299,7 +356,9 @@ if prompt:
                 rap_prompt = config.SYSTEM_PROMPT.format(ambiguous=config.AMBIGUOUS_LINE) + "\n\n" + config.RAP_PROMPT
                 chunks = stream_reply(api_key, config.MODEL, rap_prompt, s.messages)
                 _, rest = split_emotion(chunks, [], config.RAP_OK_EMOTION)
-                rap = "".join(rest).strip()[:80] or config.RAP_FALLBACK_LINE
+                rap = "".join(rest).strip()[:80]
+                if not rap or is_broken(rap):
+                    rap = config.RAP_FALLBACK_LINE
             except Exception:
                 rap = config.RAP_FALLBACK_LINE
             say(config.RAP_OK_EMOTION, [rap])
@@ -333,6 +392,10 @@ if prompt:
 
         # AI 대답을 끝까지 받아 놓고 검사한 다음 말풍선에 찍는다
         answer = "".join(rest).strip()
+
+        # 영어로 거절하거나 'AI라서 못 해' 같은 말을 하면 치리치리 뱅뱅으로
+        if is_broken(answer):
+            emotion, answer = config.BROKEN_EMOTION, config.AMBIGUOUS_LINE
 
         # 설명을 늘어놓았으면 (너무 길면) 정해진 반응으로 바꾼다
         if len(answer) > config.MAX_REPLY_CHARS:

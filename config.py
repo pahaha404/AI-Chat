@@ -34,6 +34,11 @@ MAX_REPLY_CHARS = 40
 TOO_LONG_LINE = "뭐? 뭐라는 거야"
 TOO_LONG_EMOTION = "물음표"
 
+# 안전장치: AI가 영어로 거절하거나("I'm sorry, but I can't help…") 아래 말이 들어가면
+# 캐릭터가 깨진 걸로 보고 '치리치리 뱅뱅~~'으로 바꾼다. 한글이 하나도 없어도 마찬가지.
+BROKEN_WORDS = ["sorry", "can't", "cannot", "죄송", "도와드릴 수", "도와줄 수 없", "도움을 드릴 수", "AI", "언어 모델", "챗봇"]
+BROKEN_EMOTION = "물음표"
+
 INPUT_PLACEHOLDER = "말 걸어 봐... (예: 오늘 과제 하기 싫은데 어떡해)"
 
 # ── 게임 설정 (호감도 · 목숨 · 랩) ─────────────────────────
