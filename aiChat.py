@@ -1,8 +1,10 @@
 import base64
 import html
+import io
 import time
 
 import streamlit as st
+from PIL import Image, ImageOps
 
 import config
 import lines
@@ -60,8 +62,12 @@ BUBBLE_SVG = (
 
 @st.cache_data
 def read_photo(path):
-    with open(path, "rb") as f:
-        return base64.b64encode(f.read()).decode()
+    """사진을 3:4로 잘라 작게 줄인 뒤 base64 글자로 바꾼다 (원본 파일은 안 건드림)."""
+    with Image.open(path) as img:
+        small = ImageOps.fit(img.convert("RGB"), config.PHOTO_SIZE)
+    buf = io.BytesIO()
+    small.save(buf, format="JPEG", quality=85)
+    return base64.b64encode(buf.getvalue()).decode()
 
 
 def find_photo(name):
@@ -86,9 +92,8 @@ def photo_html(name):
     """표정 이름 → 사진 HTML. 사진이 없으면 회색 빈칸."""
     path = find_photo(name)
     if path:
-        mime = "image/jpeg" if path.suffix.lower() in (".jpg", ".jpeg") else f"image/{path.suffix[1:].lower()}"
         data = read_photo(str(path))
-        return f"<div class='photo-wrap'><img class='photo' src='data:{mime};base64,{data}'></div>"
+        return f"<div class='photo-wrap'><img class='photo' src='data:image/jpeg;base64,{data}'></div>"
     return f"<div class='photo-wrap'><div class='photo-empty'>{name}<br>images/{name}.jpg</div></div>"
 
 
@@ -165,12 +170,13 @@ if prompt:
         bubble_slot.markdown(bubble_html("API 키가 설정 안 됐어."), unsafe_allow_html=True)
         st.stop()
 
+    prev_emotion = last.get("emotion")
     st.session_state.messages.append({"role": "user", "content": prompt})
     bubble_slot.markdown(bubble_html("…"), unsafe_allow_html=True)
 
     faces = ai_faces()
     system_prompt = "\n\n".join([
-        config.SYSTEM_PROMPT,
+        config.SYSTEM_PROMPT.format(ambiguous=config.AMBIGUOUS_LINE),
         build_line_guide(lines.SITUATIONS),
         config.FACE_RULE.format(names=", ".join(faces)),
     ])
@@ -178,8 +184,13 @@ if prompt:
     try:
         chunks = stream_reply(api_key, config.MODEL, system_prompt, st.session_state.messages)
         emotion, rest = split_emotion(chunks, faces, config.DEFAULT_EMOTION)
-        photo_slot.markdown(photo_html(emotion), unsafe_allow_html=True)
 
+        # 화가 연속으로 나오면 다음 단계(맞짱)로: AI 대사 대신 정해진 대사
+        step = lines.ESCALATIONS.get(emotion)
+        if step and prev_emotion in (emotion, step["다음"]):
+            emotion, rest = step["다음"], [step["대사"]]
+
+        photo_slot.markdown(photo_html(emotion), unsafe_allow_html=True)
         reply = type_out(rest)
         st.session_state.messages.append({"role": "assistant", "content": reply, "emotion": emotion})
     except Exception as e:
