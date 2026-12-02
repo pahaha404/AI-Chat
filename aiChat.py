@@ -21,6 +21,17 @@ st.markdown(
 header[data-testid="stHeader"], #MainMenu, footer { display: none; }
 .block-container { padding-top: 3rem; }
 
+/* 맨 위: 목숨 + 호감도 */
+.hud {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 22px; color: #555; font-size: 13px;
+}
+.lives { font-size: 20px; letter-spacing: 3px; }
+.lives .lost { opacity: 0.2; }
+.aff { display: flex; align-items: center; gap: 10px; }
+.aff-bar { width: 170px; height: 10px; background: #d4d4d4; border-radius: 6px; overflow: hidden; }
+.aff-fill { height: 100%; background: #e0457b; transition: width 0.4s; }
+
 /* 가운데 표정 사진 */
 .photo-wrap { display: flex; justify-content: flex-end; }
 .photo { width: 300px; height: 400px; object-fit: cover; display: block; }
@@ -41,6 +52,7 @@ header[data-testid="stHeader"], #MainMenu, footer { display: none; }
 
 /* 입력 카드 */
 .st-key-input_card { background: #fff; padding: 70px 40px 24px; margin-top: 110px; }
+.end-banner { text-align: center; font-size: 18px; font-weight: 700; color: #111; margin-bottom: 18px; }
 
 /* 맨 아래 설명 */
 .page-footer {
@@ -102,6 +114,17 @@ def bubble_html(text):
     return f"<div class='bubble'>{BUBBLE_SVG}<div class='bubble-text'>{body}</div></div>"
 
 
+def hud_html():
+    """목숨(하트)과 호감도 게이지. 랩을 해 주는 기준선은 일부러 안 그린다."""
+    s = st.session_state
+    hearts = "❤️" * s.lives + "<span class='lost'>" + "❤️" * (config.LIVES - s.lives) + "</span>"
+    percent = round(100 * s.affection / config.AFFECTION_MAX)
+    return (
+        f"<div class='hud'><div class='lives'>{hearts}</div>"
+        f"<div class='aff'>호감도<div class='aff-bar'><div class='aff-fill' style='width:{percent}%'></div></div></div></div>"
+    )
+
+
 def get_api_key():
     """Streamlit Secrets 에서 GROQ_API_KEY 를 읽는다."""
     try:
@@ -110,15 +133,42 @@ def get_api_key():
         return None
 
 
-# 3. 대화 기록 초기화 (AI가 앞의 대화를 기억하도록 저장만 하고, 화면엔 마지막 한마디만 보여 준다)
-if "messages" not in st.session_state:
-    st.session_state.messages = [
-        {"role": "assistant", "content": config.GREETING, "emotion": config.GREETING_EMOTION}
-    ]
+def reset_game():
+    s = st.session_state
+    s.messages = [{"role": "assistant", "content": config.GREETING, "emotion": config.GREETING_EMOTION}]
+    s.fixed_counts = {}
+    s.affection = 0
+    s.lives = config.LIVES
+    s.game = "play"  # play(진행 중) / clear(랩 성공) / over(목숨 다 잃음)
+
+
+@st.dialog(config.INTRO_TITLE)
+def show_intro():
+    st.write(config.INTRO_TEXT)
+    if st.button("시작하기"):
+        st.rerun()
+
+
+def is_rap_request(text):
+    return "랩" in text and any(word in text for word in config.RAP_REQUEST_WORDS)
+
+
+# 3. 게임 상태 초기화 (AI가 앞의 대화를 기억하도록 저장만 하고, 화면엔 마지막 한마디만 보여 준다)
+if "game" not in st.session_state:
+    reset_game()
+
+# 처음 켰을 때 한 번만 안내 창
+if not st.session_state.get("intro_seen"):
+    st.session_state.intro_seen = True
+    show_intro()
 
 last = next(m for m in reversed(st.session_state.messages) if m["role"] == "assistant")
 
-# 4. 가운데: 표정 사진 + 말풍선
+# 4. 맨 위: 목숨 + 호감도
+hud_slot = st.empty()
+hud_slot.markdown(hud_html(), unsafe_allow_html=True)
+
+# 5. 가운데: 표정 사진 + 말풍선
 col_photo, col_bubble = st.columns([1.15, 1], gap="medium")
 with col_photo:
     photo_slot = st.empty()
@@ -128,11 +178,19 @@ with col_bubble:
 photo_slot.markdown(photo_html(last["emotion"]), unsafe_allow_html=True)
 bubble_slot.markdown(bubble_html(last["content"]), unsafe_allow_html=True)
 
-# 5. 아래: 입력 카드
+# 6. 아래: 입력 카드 (게임이 끝나면 결과 + 다시 하기 버튼)
+prompt = None
 with st.container(key="input_card"):
-    prompt = st.chat_input(config.INPUT_PLACEHOLDER)
+    if st.session_state.game == "play":
+        prompt = st.chat_input(config.INPUT_PLACEHOLDER)
+    else:
+        end_text = config.CLEAR_TEXT if st.session_state.game == "clear" else config.GAME_OVER_TEXT
+        st.markdown(f"<div class='end-banner'>{end_text}</div>", unsafe_allow_html=True)
+        if st.button("처음부터 다시", use_container_width=True):
+            reset_game()
+            st.rerun()
 
-# 6. 맨 아래: 회색 작은 설명
+# 7. 맨 아래: 회색 작은 설명
 st.markdown(
     f"<div class='page-footer'>{config.FOOTER_TITLE}<br>{config.FOOTER_TEXT}</div>",
     unsafe_allow_html=True,
@@ -151,38 +209,91 @@ def type_out(pieces):
     return text.strip()
 
 
-# 7. 입력이 들어오면: 표정 먼저 바꾸고, 말풍선에 한 글자씩
+def say(emotion, pieces):
+    """표정 바꾸고, 말풍선에 찍고, 기록에 남긴다."""
+    photo_slot.markdown(photo_html(emotion), unsafe_allow_html=True)
+    reply = type_out(pieces)
+    st.session_state.messages.append({"role": "assistant", "content": reply, "emotion": emotion})
+    return reply
+
+
+def score(emotion, reply):
+    """표정으로 호감도를 바꾸고, '맞짱깔'이 나오면 목숨을 하나 깎는다."""
+    s = st.session_state
+    change = config.AFFECTION_CHANGE.get(emotion, 0)
+    s.affection = max(0, min(config.AFFECTION_MAX, s.affection + change))
+    if config.LIFE_LOSS_WORD in reply.replace(" ", ""):
+        s.lives -= 1
+        if s.lives <= 0:
+            s.game = "over"
+    hud_slot.markdown(hud_html(), unsafe_allow_html=True)
+
+
+def build_system_prompt(faces):
+    a = st.session_state.affection
+    mood = "아직 낯설어" if a < config.RAP_THRESHOLD / 2 else "좀 괜찮은 녀석 같아" if a < config.RAP_THRESHOLD else "꽤 마음에 들어"
+    return "\n\n".join([
+        config.SYSTEM_PROMPT.format(ambiguous=config.AMBIGUOUS_LINE),
+        f"지금 이 팬에 대한 네 느낌: {mood}. 말투에 살짝만 티 내.",
+        build_line_guide(lines.SITUATIONS),
+        config.FACE_RULE.format(names=", ".join(faces)),
+    ])
+
+
+def end_if_finished():
+    """게임이 끝났으면 잠깐 보여 준 뒤 결과 화면으로."""
+    if st.session_state.game != "play":
+        time.sleep(1.2)
+        st.rerun()
+
+
+# 8. 입력이 들어오면: 표정 먼저 바꾸고, 말풍선에 한 글자씩
 if prompt:
-    # 7-1. 정해진 대답에 걸리면 AI 없이 바로 대답 (lines.py 의 FIXED_REPLIES)
-    counts = st.session_state.setdefault("fixed_counts", {})
-    fixed = find_fixed_reply(prompt, lines.FIXED_REPLIES, counts)
-    if fixed:
-        emotion, line = fixed
-        st.session_state.messages.append({"role": "user", "content": prompt})
-        photo_slot.markdown(photo_html(emotion), unsafe_allow_html=True)
-        reply = type_out([line])
-        st.session_state.messages.append({"role": "assistant", "content": reply, "emotion": emotion})
+    s = st.session_state
+    api_key = get_api_key()
+
+    # 8-1. 랩 부탁: 호감도가 모자라면 거절, 넘으면 즉석 랩
+    if is_rap_request(prompt):
+        s.messages.append({"role": "user", "content": prompt})
+        if s.affection < config.RAP_THRESHOLD:
+            reply = say(config.RAP_REFUSE_EMOTION, [config.RAP_REFUSE_LINE])
+            score(config.RAP_REFUSE_EMOTION, reply)
+        else:
+            bubble_slot.markdown(bubble_html("…"), unsafe_allow_html=True)
+            try:
+                rap_prompt = config.SYSTEM_PROMPT.format(ambiguous=config.AMBIGUOUS_LINE) + "\n\n" + config.RAP_PROMPT
+                chunks = stream_reply(api_key, config.MODEL, rap_prompt, s.messages)
+                _, rest = split_emotion(chunks, [], config.RAP_OK_EMOTION)
+                rap = "".join(rest).strip()[:80] or config.RAP_FALLBACK_LINE
+            except Exception:
+                rap = config.RAP_FALLBACK_LINE
+            say(config.RAP_OK_EMOTION, [rap])
+            s.game = "clear"
+        end_if_finished()
         st.stop()
 
-    # 7-2. 나머지는 AI가 상황별 대사 목록을 참고해서 대답
-    api_key = get_api_key()
+    # 8-2. 정해진 대답에 걸리면 AI 없이 바로 대답 (lines.py 의 FIXED_REPLIES)
+    fixed = find_fixed_reply(prompt, lines.FIXED_REPLIES, s.fixed_counts)
+    if fixed:
+        emotion, line = fixed
+        s.messages.append({"role": "user", "content": prompt})
+        reply = say(emotion, [line])
+        score(emotion, reply)
+        end_if_finished()
+        st.stop()
+
+    # 8-3. 나머지는 AI가 상황별 대사 목록을 참고해서 대답
     if not api_key:
         bubble_slot.markdown(bubble_html("API 키가 설정 안 됐어."), unsafe_allow_html=True)
         st.stop()
 
     prev_emotion = last.get("emotion")
-    st.session_state.messages.append({"role": "user", "content": prompt})
+    s.messages.append({"role": "user", "content": prompt})
     bubble_slot.markdown(bubble_html("…"), unsafe_allow_html=True)
 
     faces = ai_faces()
-    system_prompt = "\n\n".join([
-        config.SYSTEM_PROMPT.format(ambiguous=config.AMBIGUOUS_LINE),
-        build_line_guide(lines.SITUATIONS),
-        config.FACE_RULE.format(names=", ".join(faces)),
-    ])
-
     try:
-        chunks = stream_reply(api_key, config.MODEL, system_prompt, st.session_state.messages, lines.EXAMPLES)
+        chunks = stream_reply(api_key, config.MODEL, build_system_prompt(faces), s.messages, lines.EXAMPLES)
         emotion, rest = split_emotion(chunks, faces, config.DEFAULT_EMOTION)
 
         # AI 대답을 끝까지 받아 놓고 검사한 다음 말풍선에 찍는다
@@ -197,12 +308,10 @@ if prompt:
         if step and prev_emotion in (emotion, step["다음"]):
             emotion, answer = step["다음"], step["대사"]
 
-        rest = [answer]
-
-        photo_slot.markdown(photo_html(emotion), unsafe_allow_html=True)
-        reply = type_out(rest)
-        st.session_state.messages.append({"role": "assistant", "content": reply, "emotion": emotion})
+        reply = say(emotion, [answer])
+        score(emotion, reply)
     except Exception as e:
-        st.session_state.messages.pop()  # 실패한 질문은 기록에서 뺀다
+        s.messages.pop()  # 실패한 질문은 기록에서 뺀다
         bubble_slot.markdown(bubble_html("…뭔가 꼬였다. 다시 말해 봐."), unsafe_allow_html=True)
         st.toast(f"에러: {e}")
+    end_if_finished()
