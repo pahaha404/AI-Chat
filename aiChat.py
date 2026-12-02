@@ -182,13 +182,22 @@ if prompt:
     ])
 
     try:
-        chunks = stream_reply(api_key, config.MODEL, system_prompt, st.session_state.messages)
+        chunks = stream_reply(api_key, config.MODEL, system_prompt, st.session_state.messages, lines.EXAMPLES)
         emotion, rest = split_emotion(chunks, faces, config.DEFAULT_EMOTION)
+
+        # AI 대답을 끝까지 받아 놓고 검사한 다음 말풍선에 찍는다
+        answer = "".join(rest).strip()
+
+        # 설명을 늘어놓았으면 (너무 길면) 정해진 반응으로 바꾼다
+        if len(answer) > config.MAX_REPLY_CHARS:
+            emotion, answer = config.TOO_LONG_EMOTION, config.TOO_LONG_LINE
 
         # 화가 연속으로 나오면 다음 단계(맞짱)로: AI 대사 대신 정해진 대사
         step = lines.ESCALATIONS.get(emotion)
         if step and prev_emotion in (emotion, step["다음"]):
-            emotion, rest = step["다음"], [step["대사"]]
+            emotion, answer = step["다음"], step["대사"]
+
+        rest = [answer]
 
         photo_slot.markdown(photo_html(emotion), unsafe_allow_html=True)
         reply = type_out(rest)

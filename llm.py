@@ -7,13 +7,16 @@ from groq import Groq
 FACE_TAG = re.compile(r"^\s*\[표정\s*[:：]\s*([^\]]+?)\s*\]\s*")
 
 
-def stream_reply(api_key, model, system_prompt, messages):
+def stream_reply(api_key, model, system_prompt, messages, examples=()):
     """AI 답변을 한 조각씩 돌려준다 (스트리밍)."""
     client = Groq(api_key=api_key)
 
-    # 시스템 프롬프트 + 이전 대화 내역 결합
+    # 시스템 프롬프트 + 예시 대화 + 이전 대화 내역 결합
     # 지난 답변에도 표정 태그를 다시 붙여 줘야 AI가 형식을 계속 지킨다
     api_messages = [{"role": "system", "content": system_prompt}]
+    for user_text, emotion, answer in examples:
+        api_messages.append({"role": "user", "content": user_text})
+        api_messages.append({"role": "assistant", "content": f"[표정:{emotion}] {answer}"})
     for m in messages:
         content = m["content"]
         if m.get("emotion"):
