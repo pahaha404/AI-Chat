@@ -62,7 +62,10 @@ def find_fixed_reply(text, rules, counts):
     """정해진 대답 규칙에 걸리면 (표정, 대사)를, 아니면 None을 돌려준다.
     counts 에 규칙별로 몇 번 걸렸는지 세서 다음 대사로 넘어간다."""
     for i, rule in enumerate(rules):
-        if any(word in text for word in rule["키워드"]):
+        checked = text
+        for word in rule.get("제외", []):
+            checked = checked.replace(word, "")
+        if any(word in checked for word in rule["키워드"]):
             n = counts.get(i, 0)
             counts[i] = n + 1
             replies = rule["대사"]

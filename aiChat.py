@@ -21,33 +21,24 @@ header[data-testid="stHeader"], #MainMenu, footer { display: none; }
 
 /* 가운데 표정 사진 */
 .photo-wrap { display: flex; justify-content: flex-end; }
-.photo { width: 210px; height: 280px; object-fit: cover; display: block; }
+.photo { width: 300px; height: 400px; object-fit: cover; display: block; }
 .photo-empty {
-    width: 210px; height: 280px; background: #d4d4d4; color: #7a7a7a;
+    width: 300px; height: 400px; background: #d4d4d4; color: #7a7a7a;
     display: flex; align-items: center; justify-content: center;
     text-align: center; font-size: 13px; line-height: 1.6;
 }
 
-/* 말풍선 */
-.bubble {
-    position: relative; background: #fff; border: 5px solid #111; border-radius: 50%;
-    max-width: 240px; min-height: 150px; padding: 30px 32px; margin-top: 18px;
+/* 말풍선: 몸통과 꼬리가 한 줄로 이어진 SVG 위에 글씨를 얹는다 */
+.bubble { position: relative; width: 100%; max-width: 340px; aspect-ratio: 300 / 210; margin-top: 8px; }
+.bubble-shape { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.bubble-text {
+    position: absolute; left: 18%; right: 10%; top: 12%; bottom: 28%;
     display: flex; align-items: center; justify-content: center;
-    text-align: center; color: #111; font-size: 16px; line-height: 1.5; word-break: keep-all;
-}
-.bubble::before {
-    content: ""; position: absolute; left: 34px; bottom: -34px;
-    border-top: 40px solid #111; border-right: 34px solid transparent;
-    transform: rotate(18deg);
-}
-.bubble::after {
-    content: ""; position: absolute; left: 40px; bottom: -20px;
-    border-top: 28px solid #fff; border-right: 22px solid transparent;
-    transform: rotate(18deg);
+    text-align: center; color: #111; font-size: 17px; line-height: 1.5; word-break: keep-all;
 }
 
 /* 입력 카드 */
-.st-key-input_card { background: #fff; padding: 70px 40px 24px; margin-top: 48px; }
+.st-key-input_card { background: #fff; padding: 70px 40px 24px; margin-top: 110px; }
 
 /* 맨 아래 설명 */
 .page-footer {
@@ -59,6 +50,13 @@ header[data-testid="stHeader"], #MainMenu, footer { display: none; }
     unsafe_allow_html=True,
 )
 
+BUBBLE_SVG = (
+    "<svg class='bubble-shape' viewBox='0 0 300 210' preserveAspectRatio='none'>"
+    "<path d='M 125 169.2 A 135 82 0 1 0 82.5 157.2 Q 70 190 38 204 Q 95 192 125 169.2 Z' "
+    "fill='#fff' stroke='#111' stroke-width='5' stroke-linejoin='round' vector-effect='non-scaling-stroke'/>"
+    "</svg>"
+)
+
 
 @st.cache_data
 def read_photo(path):
@@ -66,19 +64,37 @@ def read_photo(path):
         return base64.b64encode(f.read()).decode()
 
 
-def photo_html(emotion):
-    """표정 이름 → 사진 HTML. 사진이 없으면 회색 빈칸."""
-    name = config.EMOTIONS.get(emotion, config.EMOTIONS[config.DEFAULT_EMOTION])
-    for ext, mime in (("png", "image/png"), ("jpg", "image/jpeg"), ("jpeg", "image/jpeg"), ("webp", "image/webp")):
-        path = config.IMAGE_DIR / f"{name}.{ext}"
+def find_photo(name):
+    """images 폴더에서 '이름.확장자' 사진을 찾는다."""
+    for ext in config.IMAGE_EXTS:
+        path = config.IMAGE_DIR / f"{name}{ext}"
         if path.exists():
-            data = read_photo(str(path))
-            return f"<div class='photo-wrap'><img class='photo' src='data:{mime};base64,{data}'></div>"
-    return f"<div class='photo-wrap'><div class='photo-empty'>{emotion}<br>images/{name}.png</div></div>"
+            return path
+    return None
+
+
+def ai_faces():
+    """AI가 고를 수 있는 표정 = images 폴더 사진 이름들 (정해진 대답 전용 사진은 뺀다)."""
+    names = sorted(
+        p.stem for p in config.IMAGE_DIR.iterdir()
+        if p.suffix.lower() in config.IMAGE_EXTS and p.stem not in lines.ONLY_FOR_FIXED
+    )
+    return names or config.FALLBACK_EMOTIONS
+
+
+def photo_html(name):
+    """표정 이름 → 사진 HTML. 사진이 없으면 회색 빈칸."""
+    path = find_photo(name)
+    if path:
+        mime = "image/jpeg" if path.suffix.lower() in (".jpg", ".jpeg") else f"image/{path.suffix[1:].lower()}"
+        data = read_photo(str(path))
+        return f"<div class='photo-wrap'><img class='photo' src='data:{mime};base64,{data}'></div>"
+    return f"<div class='photo-wrap'><div class='photo-empty'>{name}<br>images/{name}.jpg</div></div>"
 
 
 def bubble_html(text):
-    return f"<div class='bubble'>{html.escape(text).replace(chr(10), '<br>')}</div>"
+    body = html.escape(text).replace(chr(10), "<br>")
+    return f"<div class='bubble'>{BUBBLE_SVG}<div class='bubble-text'>{body}</div></div>"
 
 
 def get_api_key():
@@ -117,6 +133,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+
 def type_out(pieces):
     """말풍선에 한 글자씩 찍고, 다 찍은 문장을 돌려준다."""
     text = ""
@@ -151,15 +168,16 @@ if prompt:
     st.session_state.messages.append({"role": "user", "content": prompt})
     bubble_slot.markdown(bubble_html("…"), unsafe_allow_html=True)
 
+    faces = ai_faces()
     system_prompt = "\n\n".join([
         config.SYSTEM_PROMPT,
         build_line_guide(lines.SITUATIONS),
-        config.FACE_RULE.format(names=", ".join(config.EMOTIONS)),
+        config.FACE_RULE.format(names=", ".join(faces)),
     ])
 
     try:
         chunks = stream_reply(api_key, config.MODEL, system_prompt, st.session_state.messages)
-        emotion, rest = split_emotion(chunks, config.EMOTIONS, config.DEFAULT_EMOTION)
+        emotion, rest = split_emotion(chunks, faces, config.DEFAULT_EMOTION)
         photo_slot.markdown(photo_html(emotion), unsafe_allow_html=True)
 
         reply = type_out(rest)
