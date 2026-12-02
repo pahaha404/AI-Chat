@@ -19,12 +19,12 @@ st.markdown(
 <style>
 .stApp { background: #ececec; }
 header[data-testid="stHeader"], #MainMenu, footer { display: none; }
-.block-container { padding-top: 3rem; }
+.block-container { padding-top: 1.2rem; padding-bottom: 2rem; }
 
 /* 맨 위: 목숨 + 호감도 */
 .hud {
     display: flex; justify-content: space-between; align-items: center;
-    margin-bottom: 22px; color: #555; font-size: 13px;
+    margin-bottom: 14px; color: #555; font-size: 13px;
 }
 .lives { font-size: 20px; letter-spacing: 3px; }
 .lives .lost { opacity: 0.2; }
@@ -34,9 +34,9 @@ header[data-testid="stHeader"], #MainMenu, footer { display: none; }
 
 /* 가운데 표정 사진 */
 .photo-wrap { display: flex; justify-content: flex-end; }
-.photo { width: 300px; height: 400px; object-fit: cover; display: block; }
+.photo { height: min(400px, 46vh); width: auto; aspect-ratio: 3 / 4; object-fit: cover; display: block; }
 .photo-empty {
-    width: 300px; height: 400px; background: #d4d4d4; color: #7a7a7a;
+    height: min(400px, 46vh); aspect-ratio: 3 / 4; background: #d4d4d4; color: #7a7a7a;
     display: flex; align-items: center; justify-content: center;
     text-align: center; font-size: 13px; line-height: 1.6;
 }
@@ -51,14 +51,37 @@ header[data-testid="stHeader"], #MainMenu, footer { display: none; }
 }
 
 /* 입력 카드 */
-.st-key-input_card { background: #fff; padding: 70px 40px 24px; margin-top: 110px; }
+.st-key-input_card { background: #fff; padding: 30px 28px 22px; margin-top: 16px; }
 .end-banner { text-align: center; font-size: 18px; font-weight: 700; color: #111; margin-bottom: 18px; }
 
 /* 맨 아래 설명 */
 .page-footer {
-    margin-top: 45vh; padding-bottom: 24px; text-align: center;
+    margin-top: 24vh; padding-bottom: 24px; text-align: center;
     color: #a0a0a0; font-size: 12px; line-height: 1.7;
 }
+
+/* 시작 화면 (게임 타이틀) */
+.st-key-title_screen {
+    max-width: 560px; margin: 3vh auto 0; background: #fff; border: 5px solid #111;
+    border-radius: 28px; box-shadow: 8px 8px 0 #111; padding: 30px 34px 24px; text-align: center;
+}
+.t-sub { color: #e0457b; font-weight: 800; letter-spacing: 4px; font-size: 13px; }
+.t-main { font-size: 36px; font-weight: 900; color: #111; margin: 6px 0 14px; line-height: 1.2; }
+.t-mission { color: #333; font-size: 15px; line-height: 1.6; margin-bottom: 16px; word-break: keep-all; }
+.t-warn {
+    background: #fff0f4; border: 3px dashed #e0457b; border-radius: 14px; padding: 12px 16px;
+    text-align: left; color: #333; font-size: 14px; line-height: 1.6; word-break: keep-all;
+}
+.t-warn b { display: block; color: #e0457b; margin-bottom: 4px; }
+.t-warn p { margin: 0 0 6px; }
+.t-rules { text-align: left; color: #444; font-size: 13.5px; line-height: 1.7; margin: 14px 0 18px; padding-left: 4px; list-style: none; }
+.st-key-title_screen button {
+    background: #e0457b; border: 4px solid #111; border-radius: 14px;
+    box-shadow: 4px 4px 0 #111; padding: 10px 0;
+}
+.st-key-title_screen button:hover { background: #c93a6b; border-color: #111; }
+.st-key-title_screen button p { color: #fff; font-size: 20px; font-weight: 800; }
+.t-foot { color: #a0a0a0; font-size: 12px; margin-top: 12px; }
 </style>
 """,
     unsafe_allow_html=True,
@@ -142,11 +165,23 @@ def reset_game():
     s.game = "play"  # play(진행 중) / clear(랩 성공) / over(목숨 다 잃음)
 
 
-@st.dialog(config.INTRO_TITLE)
-def show_intro():
-    st.write(config.INTRO_TEXT)
-    if st.button("시작하기"):
-        st.rerun()
+def show_title():
+    """게임 시작 화면: 주의사항과 게임 방법을 보여 주고, 버튼을 눌러야 게임이 열린다."""
+    with st.container(key="title_screen"):
+        warn = "".join(f"<p>{html.escape(t)}</p>" for t in config.WARNING_LINES)
+        rules = "".join(f"<li>{html.escape(t)}</li>" for t in config.RULE_LINES)
+        st.markdown(
+            f"<div class='t-sub'>{config.TITLE_SUB}</div>"
+            f"<div class='t-main'>{config.TITLE_MAIN}</div>"
+            f"<div class='t-mission'>{html.escape(config.INTRO_TEXT)}</div>"
+            f"<div class='t-warn'><b>⚠️ 주의사항</b>{warn}</div>"
+            f"<ul class='t-rules'>{rules}</ul>",
+            unsafe_allow_html=True,
+        )
+        if st.button(config.START_BUTTON, use_container_width=True):
+            st.session_state.screen = "play"
+            st.rerun()
+        st.markdown(f"<div class='t-foot'>{config.FOOTER_TEXT}</div>", unsafe_allow_html=True)
 
 
 def is_rap_request(text):
@@ -157,10 +192,10 @@ def is_rap_request(text):
 if "game" not in st.session_state:
     reset_game()
 
-# 처음 켰을 때 한 번만 안내 창
-if not st.session_state.get("intro_seen"):
-    st.session_state.intro_seen = True
-    show_intro()
+# 처음 켰을 때는 시작 화면만 보여 주고, 게임 화면은 아예 그리지 않는다
+if st.session_state.get("screen", "title") == "title":
+    show_title()
+    st.stop()
 
 last = next(m for m in reversed(st.session_state.messages) if m["role"] == "assistant")
 
